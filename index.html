@@ -1,0 +1,871 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>VR Dance Demo by Duke - WebGL</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #000; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #controls {
+    position: absolute; top: 10px; left: 10px; color: #fff;
+    font: 14px monospace; background: rgba(0,0,0,0.6); padding: 10px; border-radius: 6px;
+    pointer-events: auto; user-select: none; max-width: 340px;
+  }
+  #controls button { margin: 4px; padding: 6px 14px; font-size: 14px; cursor: pointer; }
+  #info { position: absolute; bottom: 10px; left: 10px; color: #aaa; font: 12px monospace; }
+</style>
+</head>
+<body>
+<canvas id="glcanvas"></canvas>
+<div id="controls">
+  <b>VR Dance Demo by Duke</b><br>
+  <button id="btnPlay">Play Animation (=)</button>
+  <button id="btnReset">Reset</button><br>
+  <span id="frameInfo">Frame: 0</span><br>
+  <small>Keys: 1/2 select dancer, . / &gt; rotate camera, ESC reset<br>
+  Press '=' or click Play to start animation</small>
+</div>
+<div id="info">WebGL port of OpenGL Dance Demo (2000 by Duke, 2012 tantofish)</div>
+
+<script src="motion_data.js"></script>
+<script>
+"use strict";
+
+// ---- gl-matrix minimal (mat4, vec3) ----
+const mat4 = {
+  create() { const o = new Float32Array(16); o[0]=o[5]=o[10]=o[15]=1; return o; },
+  identity(o) { o.fill(0); o[0]=o[5]=o[10]=o[15]=1; return o; },
+  copy(o,a) { for(let i=0;i<16;i++) o[i]=a[i]; return o; },
+  multiply(o,a,b) {
+    const a00=a[0],a01=a[1],a02=a[2],a03=a[3],
+          a10=a[4],a11=a[5],a12=a[6],a13=a[7],
+          a20=a[8],a21=a[9],a22=a[10],a23=a[11],
+          a30=a[12],a31=a[13],a32=a[14],a33=a[15];
+    let b0,b1,b2,b3;
+    b0=b[0];b1=b[1];b2=b[2];b3=b[3];
+    o[0]=b0*a00+b1*a10+b2*a20+b3*a30;
+    o[1]=b0*a01+b1*a11+b2*a21+b3*a31;
+    o[2]=b0*a02+b1*a12+b2*a22+b3*a32;
+    o[3]=b0*a03+b1*a13+b2*a23+b3*a33;
+    b0=b[4];b1=b[5];b2=b[6];b3=b[7];
+    o[4]=b0*a00+b1*a10+b2*a20+b3*a30;
+    o[5]=b0*a01+b1*a11+b2*a21+b3*a31;
+    o[6]=b0*a02+b1*a12+b2*a22+b3*a32;
+    o[7]=b0*a03+b1*a13+b2*a23+b3*a33;
+    b0=b[8];b1=b[9];b2=b[10];b3=b[11];
+    o[8]=b0*a00+b1*a10+b2*a20+b3*a30;
+    o[9]=b0*a01+b1*a11+b2*a21+b3*a31;
+    o[10]=b0*a02+b1*a12+b2*a22+b3*a32;
+    o[11]=b0*a03+b1*a13+b2*a23+b3*a33;
+    b0=b[12];b1=b[13];b2=b[14];b3=b[15];
+    o[12]=b0*a00+b1*a10+b2*a20+b3*a30;
+    o[13]=b0*a01+b1*a11+b2*a21+b3*a31;
+    o[14]=b0*a02+b1*a12+b2*a22+b3*a32;
+    o[15]=b0*a03+b1*a13+b2*a23+b3*a33;
+    return o;
+  },
+  translate(o,a,v) {
+    const x=v[0],y=v[1],z=v[2];
+    if(a===o){o[12]+=a[0]*x+a[4]*y+a[8]*z;o[13]+=a[1]*x+a[5]*y+a[9]*z;o[14]+=a[2]*x+a[6]*y+a[10]*z;o[15]+=a[3]*x+a[7]*y+a[11]*z;}
+    else{const a00=a[0],a01=a[1],a02=a[2],a03=a[3],a10=a[4],a11=a[5],a12=a[6],a13=a[7],a20=a[8],a21=a[9],a22=a[10],a23=a[11];o[0]=a00;o[1]=a01;o[2]=a02;o[3]=a03;o[4]=a10;o[5]=a11;o[6]=a12;o[7]=a13;o[8]=a20;o[9]=a21;o[10]=a22;o[11]=a23;o[12]=a00*x+a10*y+a20*z+a[12];o[13]=a01*x+a11*y+a21*z+a[13];o[14]=a02*x+a12*y+a22*z+a[14];o[15]=a03*x+a13*y+a23*z+a[15];}
+    return o;
+  },
+  scale(o,a,v) {
+    const x=v[0],y=v[1],z=v[2];
+    o[0]=a[0]*x;o[1]=a[1]*x;o[2]=a[2]*x;o[3]=a[3]*x;
+    o[4]=a[4]*y;o[5]=a[5]*y;o[6]=a[6]*y;o[7]=a[7]*y;
+    o[8]=a[8]*z;o[9]=a[9]*z;o[10]=a[10]*z;o[11]=a[11]*z;
+    o[12]=a[12];o[13]=a[13];o[14]=a[14];o[15]=a[15];
+    return o;
+  },
+  rotate(o,a,rad,axis) {
+    let x=axis[0],y=axis[1],z=axis[2];
+    let len=Math.hypot(x,y,z);
+    if(len<1e-6) return mat4.copy(o,a);
+    len=1/len; x*=len; y*=len; z*=len;
+    const s=Math.sin(rad),c=Math.cos(rad),t=1-c;
+    const b00=x*x*t+c,b01=y*x*t+z*s,b02=z*x*t-y*s,
+          b10=x*y*t-z*s,b11=y*y*t+c,b12=z*y*t+x*s,
+          b20=x*z*t+y*s,b21=y*z*t-x*s,b22=z*z*t+c;
+    const a00=a[0],a01=a[1],a02=a[2],a03=a[3],
+          a10=a[4],a11=a[5],a12=a[6],a13=a[7],
+          a20=a[8],a21=a[9],a22=a[10],a23=a[11];
+    o[0]=a00*b00+a10*b01+a20*b02;o[1]=a01*b00+a11*b01+a21*b02;o[2]=a02*b00+a12*b01+a22*b02;o[3]=a03*b00+a13*b01+a23*b02;
+    o[4]=a00*b10+a10*b11+a20*b12;o[5]=a01*b10+a11*b11+a21*b12;o[6]=a02*b10+a12*b11+a22*b12;o[7]=a03*b10+a13*b11+a23*b12;
+    o[8]=a00*b20+a10*b21+a20*b22;o[9]=a01*b20+a11*b21+a21*b22;o[10]=a02*b20+a12*b21+a22*b22;o[11]=a03*b20+a13*b21+a23*b22;
+    if(o!==a){o[12]=a[12];o[13]=a[13];o[14]=a[14];o[15]=a[15];}
+    return o;
+  },
+  frustum(o,l,r,b,t,n,f) {
+    const rl=1/(r-l),tb=1/(t-b),nf=1/(n-f);
+    o[0]=2*n*rl;o[1]=0;o[2]=0;o[3]=0;
+    o[4]=0;o[5]=2*n*tb;o[6]=0;o[7]=0;
+    o[8]=(r+l)*rl;o[9]=(t+b)*tb;o[10]=(f+n)*nf;o[11]=-1;
+    o[12]=0;o[13]=0;o[14]=2*f*n*nf;o[15]=0;
+    return o;
+  },
+  lookAt(o,eye,center,up) {
+    let x0,x1,x2,y0,y1,y2,z0,z1,z2,len;
+    const eyex=eye[0],eyey=eye[1],eyez=eye[2],
+          cx=center[0],cy=center[1],cz=center[2],
+          upx=up[0],upy=up[1],upz=up[2];
+    z0=eyex-cx;z1=eyey-cy;z2=eyez-cz;
+    len=1/Math.hypot(z0,z1,z2);z0*=len;z1*=len;z2*=len;
+    x0=upy*z2-upz*z1;x1=upz*z0-upx*z2;x2=upx*z1-upy*z0;
+    len=Math.hypot(x0,x1,x2);
+    if(len){len=1/len;x0*=len;x1*=len;x2*=len;}
+    y0=z1*x2-z2*x1;y1=z2*x0-z0*x2;y2=z0*x1-z1*x0;
+    len=Math.hypot(y0,y1,y2);
+    if(len){len=1/len;y0*=len;y1*=len;y2*=len;}
+    o[0]=x0;o[1]=y0;o[2]=z0;o[3]=0;
+    o[4]=x1;o[5]=y1;o[6]=z1;o[7]=0;
+    o[8]=x2;o[9]=y2;o[10]=z2;o[11]=0;
+    o[12]=-(x0*eyex+x1*eyey+x2*eyez);
+    o[13]=-(y0*eyex+y1*eyey+y2*eyez);
+    o[14]=-(z0*eyex+z1*eyey+z2*eyez);
+    o[15]=1;
+    return o;
+  },
+  invert(o,a) {
+    const a00=a[0],a01=a[1],a02=a[2],a03=a[3],
+          a10=a[4],a11=a[5],a12=a[6],a13=a[7],
+          a20=a[8],a21=a[9],a22=a[10],a23=a[11],
+          a30=a[12],a31=a[13],a32=a[14],a33=a[15],
+          b00=a00*a11-a01*a10,b01=a00*a12-a02*a10,
+          b02=a00*a13-a03*a10,b03=a01*a12-a02*a11,
+          b04=a01*a13-a03*a11,b05=a02*a13-a03*a12,
+          b06=a20*a31-a21*a30,b07=a20*a32-a22*a30,
+          b08=a20*a33-a23*a30,b09=a21*a32-a22*a31,
+          b10=a21*a33-a23*a31,b11=a22*a33-a23*a32;
+    let det=b00*b11-b01*b10+b02*b09+b03*b08-b04*b07+b05*b06;
+    if(!det) return null;
+    det=1/det;
+    o[0]=(a11*b11-a12*b10+a13*b09)*det;
+    o[1]=(a02*b10-a01*b11-a03*b09)*det;
+    o[2]=(a31*b05-a32*b04+a33*b03)*det;
+    o[3]=(a22*b04-a21*b05-a23*b03)*det;
+    o[4]=(a12*b08-a10*b11-a13*b07)*det;
+    o[5]=(a00*b11-a02*b08+a03*b07)*det;
+    o[6]=(a32*b02-a30*b05-a33*b01)*det;
+    o[7]=(a20*b05-a22*b02+a23*b01)*det;
+    o[8]=(a10*b10-a11*b08+a13*b06)*det;
+    o[9]=(a01*b08-a00*b10-a03*b06)*det;
+    o[10]=(a30*b04-a31*b02+a33*b00)*det;
+    o[11]=(a21*b02-a20*b04-a23*b00)*det;
+    o[12]=(a11*b07-a10*b09-a12*b06)*det;
+    o[13]=(a00*b09-a01*b07+a02*b06)*det;
+    o[14]=(a31*b01-a30*b03-a32*b00)*det;
+    o[15]=(a20*b03-a21*b01+a22*b00)*det;
+    return o;
+  },
+  transpose(o,a) {
+    if(o===a){const a01=a[1],a02=a[2],a03=a[3],a12=a[6],a13=a[7],a23=a[11];
+      o[1]=a[4];o[2]=a[8];o[3]=a[12];o[4]=a01;o[6]=a[8+1];o[7]=a[13];o[8]=a02;o[9]=a12;o[11]=a[14];o[12]=a03;o[13]=a13;o[14]=a23;}
+    else{o[0]=a[0];o[1]=a[4];o[2]=a[8];o[3]=a[12];o[4]=a[1];o[5]=a[5];o[6]=a[9];o[7]=a[13];o[8]=a[2];o[9]=a[6];o[10]=a[10];o[11]=a[14];o[12]=a[3];o[13]=a[7];o[14]=a[11];o[15]=a[15];}
+    return o;
+  }
+};
+
+// ---- WebGL setup ----
+const canvas = document.getElementById('glcanvas');
+const gl = canvas.getContext('webgl', { antialias: true });
+if (!gl) { alert('WebGL not supported'); throw new Error(); }
+
+function resize() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+  gl.viewport(0, 0, canvas.width, canvas.height);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---- Shaders ----
+const vsSource = `
+attribute vec3 aPosition;
+attribute vec3 aNormal;
+uniform mat4 uModelView;
+uniform mat4 uProjection;
+uniform mat3 uNormalMatrix;
+varying vec3 vNormal;
+varying vec3 vPos;
+void main() {
+  vec4 mvPos = uModelView * vec4(aPosition, 1.0);
+  vPos = mvPos.xyz;
+  vNormal = normalize(uNormalMatrix * aNormal);
+  gl_Position = uProjection * mvPos;
+}`;
+
+const fsSource = `
+precision mediump float;
+varying vec3 vNormal;
+varying vec3 vPos;
+uniform vec3 uColor;
+uniform vec3 uLightDir;
+void main() {
+  vec3 N = normalize(vNormal);
+  vec3 L = normalize(uLightDir - vPos);
+  float diff = max(dot(N, L), 0.0);
+  vec3 ambient = 0.25 * uColor;
+  vec3 diffuse = 0.75 * diff * uColor;
+  // specular
+  vec3 V = normalize(-vPos);
+  vec3 H = normalize(L + V);
+  float spec = pow(max(dot(N, H), 0.0), 50.0);
+  vec3 color = ambient + diffuse + vec3(0.3) * spec;
+  gl_FragColor = vec4(color, 1.0);
+}`;
+
+function compileShader(src, type) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+    console.error(gl.getShaderInfoLog(s));
+    gl.deleteShader(s);
+    return null;
+  }
+  return s;
+}
+
+const vs = compileShader(vsSource, gl.VERTEX_SHADER);
+const fs = compileShader(fsSource, gl.FRAGMENT_SHADER);
+const prog = gl.createProgram();
+gl.attachShader(prog, vs);
+gl.attachShader(prog, fs);
+gl.linkProgram(prog);
+gl.useProgram(prog);
+
+const aPosition = gl.getAttribLocation(prog, 'aPosition');
+const aNormal = gl.getAttribLocation(prog, 'aNormal');
+const uModelView = gl.getUniformLocation(prog, 'uModelView');
+const uProjection = gl.getUniformLocation(prog, 'uProjection');
+const uNormalMatrix = gl.getUniformLocation(prog, 'uNormalMatrix');
+const uColor = gl.getUniformLocation(prog, 'uColor');
+const uLightDir = gl.getUniformLocation(prog, 'uLightDir');
+
+gl.enableVertexAttribArray(aPosition);
+gl.enableVertexAttribArray(aNormal);
+
+// ---- Geometry: Cube ----
+function createCube() {
+  const p = [
+    // front
+    -0.5,-0.5, 0.5,  0.5,-0.5, 0.5,  0.5, 0.5, 0.5, -0.5, 0.5, 0.5,
+    // back
+    -0.5,-0.5,-0.5, -0.5, 0.5,-0.5,  0.5, 0.5,-0.5,  0.5,-0.5,-0.5,
+    // top
+    -0.5, 0.5,-0.5, -0.5, 0.5, 0.5,  0.5, 0.5, 0.5,  0.5, 0.5,-0.5,
+    // bottom
+    -0.5,-0.5,-0.5,  0.5,-0.5,-0.5,  0.5,-0.5, 0.5, -0.5,-0.5, 0.5,
+    // right
+     0.5,-0.5,-0.5,  0.5, 0.5,-0.5,  0.5, 0.5, 0.5,  0.5,-0.5, 0.5,
+    // left
+    -0.5,-0.5,-0.5, -0.5,-0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5,-0.5,
+  ];
+  const n = [
+    0,0,1, 0,0,1, 0,0,1, 0,0,1,
+    0,0,-1, 0,0,-1, 0,0,-1, 0,0,-1,
+    0,1,0, 0,1,0, 0,1,0, 0,1,0,
+    0,-1,0, 0,-1,0, 0,-1,0, 0,-1,0,
+    1,0,0, 1,0,0, 1,0,0, 1,0,0,
+    -1,0,0, -1,0,0, -1,0,0, -1,0,0,
+  ];
+  const idx = [];
+  for (let i = 0; i < 6; i++) {
+    const o = i * 4;
+    idx.push(o,o+1,o+2, o,o+2,o+3);
+  }
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(p), gl.STATIC_DRAW);
+  const nbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, nbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(n), gl.STATIC_DRAW);
+  const ibo = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+  return { vbo, nbo, ibo, count: idx.length };
+}
+
+// ---- Geometry: Sphere ----
+function createSphere(rings, sectors) {
+  const R = 1 / (rings - 1);
+  const S = 1 / (sectors - 1);
+  const verts = [], norms = [], indices = [];
+  for (let r = 0; r < rings; r++) {
+    for (let s = 0; s < sectors; s++) {
+      const y = Math.sin(-Math.PI / 2 + Math.PI * r * R);
+      const x = Math.cos(2 * Math.PI * s * S) * Math.sin(Math.PI * r * R);
+      const z = Math.sin(2 * Math.PI * s * S) * Math.sin(Math.PI * r * R);
+      verts.push(x, y, z);
+      norms.push(x, y, z);
+    }
+  }
+  for (let r = 0; r < rings - 1; r++) {
+    for (let s = 0; s < sectors - 1; s++) {
+      const a = r * sectors + s;
+      const b = a + sectors;
+      indices.push(a, b, a + 1, a + 1, b, b + 1);
+    }
+  }
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+  const nbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, nbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(norms), gl.STATIC_DRAW);
+  const ibo = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
+  return { vbo, nbo, ibo, count: indices.length };
+}
+
+const cubeGeo = createCube();
+const sphereGeo = createSphere(12, 12);
+
+// ---- Drawing helpers ----
+const mvStack = [];
+let mvMatrix = mat4.create();
+const projMatrix = mat4.create();
+const tmpMat = mat4.create();
+const normalMat = new Float32Array(9);
+
+function pushMatrix() { const c = new Float32Array(16); mat4.copy(c, mvMatrix); mvStack.push(c); }
+function popMatrix() { mvMatrix = mvStack.pop(); }
+
+function setUniforms(r, g, b) {
+  gl.uniformMatrix4fv(uModelView, false, mvMatrix);
+  gl.uniformMatrix4fv(uProjection, false, projMatrix);
+  // normal matrix = transpose(inverse(modelview)) upper 3x3
+  mat4.invert(tmpMat, mvMatrix);
+  normalMat[0]=tmpMat[0];normalMat[1]=tmpMat[4];normalMat[2]=tmpMat[8];
+  normalMat[3]=tmpMat[1];normalMat[4]=tmpMat[5];normalMat[5]=tmpMat[9];
+  normalMat[6]=tmpMat[2];normalMat[7]=tmpMat[6];normalMat[8]=tmpMat[10];
+  gl.uniformMatrix3fv(uNormalMatrix, false, normalMat);
+  gl.uniform3f(uColor, r, g, b);
+  gl.uniform3f(uLightDir, 1, 1, 1);
+}
+
+function drawMesh(geo) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, geo.vbo);
+  gl.vertexAttribPointer(aPosition, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, geo.nbo);
+  gl.vertexAttribPointer(aNormal, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, geo.ibo);
+  gl.drawElements(gl.TRIANGLES, geo.count, gl.UNSIGNED_SHORT, 0);
+}
+
+function drawCube(sx, sy, sz, r, g, b) {
+  pushMatrix();
+  mat4.scale(mvMatrix, mvMatrix, [sx, sy, sz]);
+  setUniforms(r, g, b);
+  drawMesh(cubeGeo);
+  popMatrix();
+}
+
+function drawSphere(radius, r, g, b) {
+  pushMatrix();
+  mat4.scale(mvMatrix, mvMatrix, [radius, radius, radius]);
+  setUniforms(r, g, b);
+  drawMesh(sphereGeo);
+  popMatrix();
+}
+
+function glTranslate(x, y, z) { mat4.translate(mvMatrix, mvMatrix, [x, y, z]); }
+function glRotate(deg, x, y, z) { mat4.rotate(mvMatrix, mvMatrix, deg * Math.PI / 180, [x, y, z]); }
+
+// ---- State (mirroring original C globals) ----
+let interval = 117;
+let active = 0;
+let zoom = 0;
+let counter = 0;
+let colorflag = 0;
+const total = TOTAL_FRAMES; // from motion_data.js
+let Look = 4.71;
+let Red = 0.8, Green = 0.8, Blue = 0.8;
+
+// Body part arrays
+let MBadyT=[0,0,0],FBadyT=[0,0,0],MBadyR=[0,0,0],FBadyR=[0,0,0],
+    MRUHand=[0,0,0],MRDHand=[0,0,0],FRUHand=[0,0,0],FRDHand=[0,0,0],
+    MLUHand=[0,0,0],MLDHand=[0,0,0],FLUHand=[0,0,0],FLDHand=[0,0,0],
+    MRULeg=[0,0,0],MRDLeg=[0,0,0],FRULeg=[0,0,0],FRDLeg=[0,0,0],
+    MLULeg=[0,0,0],MLDLeg=[0,0,0],FLULeg=[0,0,0],FLDLeg=[0,0,0],
+    MRBLeg=0,MLBLeg=0,FRBLeg=0,FLBLeg=0;
+
+function showMovie() {
+  let j = 0;
+  const mc = Mbuffer[counter], fc = Fbuffer[counter];
+  for(let i=0;i<3;i++){MBadyT[i]=mc[j];FBadyT[i]=fc[j];j++;}
+  for(let i=0;i<3;i++){MBadyR[i]=mc[j];FBadyR[i]=fc[j];j++;}
+  for(let i=0;i<3;i++){MRUHand[i]=mc[j];FRUHand[i]=fc[j];j++;}
+  for(let i=0;i<3;i++){MRDHand[i]=mc[j];FRDHand[i]=fc[j];j++;}
+  for(let i=0;i<3;i++){MLUHand[i]=mc[j];FLUHand[i]=fc[j];j++;}
+  for(let i=0;i<3;i++){MLDHand[i]=mc[j];FLDHand[i]=fc[j];j++;}
+  for(let i=0;i<3;i++){MRULeg[i]=mc[j];FRULeg[i]=fc[j];j++;}
+  for(let i=0;i<3;i++){MRDLeg[i]=mc[j];FRDLeg[i]=fc[j];j++;}
+  for(let i=0;i<3;i++){MLULeg[i]=mc[j];FLULeg[i]=fc[j];j++;}
+  for(let i=0;i<3;i++){MLDLeg[i]=mc[j];FLDLeg[i]=fc[j];j++;}
+  MRBLeg=mc[j];FRBLeg=fc[j];j++;
+  MLBLeg=mc[j];FLBLeg=fc[j];j++;
+}
+
+// ---- Man rendering ----
+function ManSet() {
+  pushMatrix();
+    glTranslate(10.0+MBadyT[0], 12.5+MBadyT[1], 0.0+MBadyT[2]);
+    glRotate(MBadyR[0], 1,0,0);
+    glRotate(MBadyR[1], 0,1,0);
+    glRotate(MBadyR[2], 0,0,1);
+    // Head
+    pushMatrix();
+      glTranslate(0, 3.5, 0);
+      drawSphere(1.2, 1.0, 0.772, 0.478);
+    popMatrix();
+    // Pants
+    pushMatrix();
+      glTranslate(0, -3.0, 0);
+      drawCube(3.0, 3.0, 2.0, 0.0, 0.0, 0.0);
+    popMatrix();
+    // Torso
+    pushMatrix();
+      drawCube(3.0, 3.0, 2.0, 1.0, 1.0, 1.0);
+    popMatrix();
+
+    // Right arm
+    pushMatrix();
+      glTranslate(-2.5, 1.0, 0);
+      glRotate(MRUHand[0], 1,0,0);
+      glRotate(MRUHand[1], 0,1,0);
+      glRotate(MRUHand[2], 0,0,1);
+      glTranslate(2.5, -1.0, 0);
+      // Upper right arm
+      pushMatrix();
+        glTranslate(-2.5, 0, 0);
+        drawCube(1.2, 3.0, 1.2, 1.0, 1.0, 1.0);
+      popMatrix();
+      glTranslate(-2.5, -2.0, 0);
+      glRotate(MRDHand[0], 1,0,0);
+      glRotate(MRDHand[1], 0,1,0);
+      glRotate(MRDHand[2], 0,0,1);
+      glTranslate(2.5, 2.0, 0);
+      // Lower right arm
+      pushMatrix();
+        glTranslate(-2.5, -3.0, 0);
+        drawCube(1.0, 3.0, 1.0, 1.0, 0.772, 0.478);
+      popMatrix();
+      // Right fist
+      pushMatrix();
+        glTranslate(-2.5, -5.0, 0);
+        drawSphere(0.8, 1.0, 0.772, 0.478);
+      popMatrix();
+    popMatrix();
+
+    // Left arm
+    pushMatrix();
+      glTranslate(2.5, 1.0, 0);
+      glRotate(MLUHand[0], 1,0,0);
+      glRotate(MLUHand[1], 0,1,0);
+      glRotate(MLUHand[2], 0,0,1);
+      glTranslate(-2.5, -1.0, 0);
+      pushMatrix();
+        glTranslate(2.5, 0, 0);
+        drawCube(1.2, 3.0, 1.2, 1.0, 1.0, 1.0);
+      popMatrix();
+      glTranslate(2.5, -2.0, 0);
+      glRotate(MLDHand[0], 1,0,0);
+      glRotate(MLDHand[1], 0,1,0);
+      glRotate(MLDHand[2], 0,0,1);
+      glTranslate(-2.5, 2.0, 0);
+      pushMatrix();
+        glTranslate(2.5, -3.0, 0);
+        drawCube(1.0, 3.0, 1.0, 1.0, 0.772, 0.478);
+      popMatrix();
+      pushMatrix();
+        glTranslate(2.5, -5.0, 0);
+        drawSphere(0.8, 1.0, 0.772, 0.478);
+      popMatrix();
+    popMatrix();
+
+    // Right leg
+    pushMatrix();
+      glTranslate(-1.0, -4.0, 0);
+      glRotate(MRULeg[0], 1,0,0);
+      glRotate(MRULeg[1], 0,1,0);
+      glRotate(MRULeg[2], 0,0,1);
+      glTranslate(1.0, 4.0, 0);
+      pushMatrix();
+        glTranslate(-1.0, -6.25, 0);
+        drawCube(1.5, 3.5, 2.0, 0.0, 0.0, 0.0);
+      popMatrix();
+      glTranslate(-1.0, -7.0, 0);
+      glRotate(MRDLeg[0], 1,0,0);
+      glRotate(MRDLeg[1], 0,1,0);
+      glRotate(MRDLeg[2], 0,0,1);
+      glTranslate(1.0, 7.0, 0);
+      pushMatrix();
+        glTranslate(-1.0, -9.75, 0);
+        drawCube(1.5, 3.5, 2.0, 0.0, 0.0, 0.0);
+      popMatrix();
+      glTranslate(-1.0, -12.0, 0.5);
+      glRotate(MRBLeg, 1,0,0);
+      glTranslate(1.0, 12.0, -0.5);
+      pushMatrix();
+        glTranslate(-1.0, -12.0, -0.5);
+        drawCube(1.5, 1.0, 3.0, 0.0, 0.0, 0.0);
+      popMatrix();
+    popMatrix();
+
+    // Left leg
+    pushMatrix();
+      glTranslate(1.0, -4.0, 0);
+      glRotate(MLULeg[0], 1,0,0);
+      glRotate(MLULeg[1], 0,1,0);
+      glRotate(MLULeg[2], 0,0,1);
+      glTranslate(-1.0, 4.0, 0);
+      pushMatrix();
+        glTranslate(1.0, -6.25, 0);
+        drawCube(1.5, 3.5, 2.0, 0.0, 0.0, 0.0);
+      popMatrix();
+      glTranslate(1.0, -7.0, 0);
+      glRotate(MLDLeg[0], 1,0,0);
+      glRotate(MLDLeg[1], 0,1,0);
+      glRotate(MLDLeg[2], 0,0,1);
+      glTranslate(-1.0, 7.0, 0);
+      pushMatrix();
+        glTranslate(1.0, -9.75, 0);
+        drawCube(1.5, 3.5, 2.0, 0.0, 0.0, 0.0);
+      popMatrix();
+      glTranslate(1.0, -12.0, 0.5);
+      glRotate(MLBLeg, 1,0,0);
+      glTranslate(-1.0, 12.0, -0.5);
+      pushMatrix();
+        glTranslate(1.0, -12.0, -0.5);
+        drawCube(1.5, 1.0, 3.0, 0.0, 0.0, 0.0);
+      popMatrix();
+    popMatrix();
+  popMatrix();
+}
+
+// ---- Woman rendering ----
+function WomanSet() {
+  pushMatrix();
+    glTranslate(-10.0+FBadyT[0], 11.5+FBadyT[1], 0.0+FBadyT[2]);
+    glRotate(FBadyR[0], 1,0,0);
+    glRotate(FBadyR[1], 0,1,0);
+    glRotate(FBadyR[2], 0,0,1);
+    // Head
+    pushMatrix();
+      glTranslate(0, 2.7, 0);
+      drawSphere(1.0, 1.0, 0.772, 0.478);
+    popMatrix();
+
+    // Right arm
+    pushMatrix();
+      glTranslate(-2.0, 1.0, 0);
+      glRotate(FRUHand[0], 1,0,0);
+      glRotate(FRUHand[1], 0,1,0);
+      glRotate(FRUHand[2], 0,0,1);
+      glTranslate(2.0, -1.0, 0);
+      pushMatrix();
+        glTranslate(-2.0, 0, 0);
+        drawCube(0.8, 2.625, 1.0, 1.0, 0.772, 0.478);
+      popMatrix();
+      glTranslate(-2.0, -2.0, 0);
+      glRotate(FRDHand[0], 1,0,0);
+      glRotate(FRDHand[1], 0,1,0);
+      glRotate(FRDHand[2], 0,0,1);
+      glTranslate(2.0, 2.0, 0);
+      pushMatrix();
+        glTranslate(-2.0, -2.625, 0);
+        drawCube(0.7, 2.625, 0.9, 1.0, 0.772, 0.478);
+      popMatrix();
+      pushMatrix();
+        glTranslate(-2.0, -5.0, 0);
+        drawSphere(0.7, 1.0, 0.772, 0.478);
+      popMatrix();
+    popMatrix();
+
+    // Left arm
+    pushMatrix();
+      glTranslate(2.0, 1.0, 0);
+      glRotate(FLUHand[0], 1,0,0);
+      glRotate(FLUHand[1], 0,1,0);
+      glRotate(FLUHand[2], 0,0,1);
+      glTranslate(-2.0, -1.0, 0);
+      pushMatrix();
+        glTranslate(2.0, 0, 0);
+        drawCube(0.8, 2.625, 1.0, 1.0, 0.772, 0.478);
+      popMatrix();
+      glTranslate(2.0, -2.0, 0);
+      glRotate(FLDHand[0], 1,0,0);
+      glRotate(FLDHand[1], 0,1,0);
+      glRotate(FLDHand[2], 0,0,1);
+      glTranslate(-2.0, 2.0, 0);
+      pushMatrix();
+        glTranslate(2.0, -2.625, 0);
+        drawCube(0.7, 2.625, 0.9, 1.0, 0.772, 0.478);
+      popMatrix();
+      pushMatrix();
+        glTranslate(2.0, -5.0, 0);
+        drawSphere(0.7, 1.0, 0.772, 0.478);
+      popMatrix();
+    popMatrix();
+
+    // Right leg
+    pushMatrix();
+      glTranslate(-1.0, -4.0, 0);
+      glRotate(FRULeg[0], 1,0,0);
+      glRotate(FRULeg[1], 0,1,0);
+      glRotate(FRULeg[2], 0,0,1);
+      glTranslate(1.0, 4.0, 0);
+      pushMatrix();
+        glTranslate(-0.9, -5.5, 0);
+        drawCube(1.2, 3.0, 1.6, 1.0, 0.772, 0.478);
+      popMatrix();
+      glTranslate(-1.0, -7.0, 0);
+      glRotate(FRDLeg[0], 1,0,0);
+      glRotate(FRDLeg[1], 0,1,0);
+      glRotate(FRDLeg[2], 0,0,1);
+      glTranslate(1.0, 7.0, 0);
+      pushMatrix();
+        glTranslate(-0.9, -8.5, 0);
+        drawCube(1.0, 3.0, 1.4, 1.0, 0.772, 0.478);
+      popMatrix();
+      glTranslate(1.0, -10.5, 0);
+      glRotate(FRBLeg, 1,0,0);
+      glTranslate(-1.0, 10.5, 0);
+      pushMatrix();
+        glTranslate(-0.9, -11.0, -0.55);
+        drawCube(1.0, 1.0, 2.5, 1.0, 1.0, 0.0);
+      popMatrix();
+    popMatrix();
+
+    // Left leg
+    pushMatrix();
+      glTranslate(1.0, -4.0, 0);
+      glRotate(FLULeg[0], 1,0,0);
+      glRotate(FLULeg[1], 0,1,0);
+      glRotate(FLULeg[2], 0,0,1);
+      glTranslate(-1.0, 4.0, 0);
+      pushMatrix();
+        glTranslate(0.9, -5.5, 0);
+        drawCube(1.2, 3.0, 1.6, 1.0, 0.772, 0.478);
+      popMatrix();
+      glTranslate(1.0, -7.0, 0);
+      glRotate(FLDLeg[0], 1,0,0);
+      glRotate(FLDLeg[1], 0,1,0);
+      glRotate(FLDLeg[2], 0,0,1);
+      glTranslate(-1.0, 7.0, 0);
+      pushMatrix();
+        glTranslate(0.9, -8.5, 0);
+        drawCube(1.0, 3.0, 1.4, 1.0, 0.772, 0.478);
+      popMatrix();
+      glTranslate(-1.0, -10.5, 0);
+      glRotate(FLBLeg, 1,0,0);
+      glTranslate(1.0, 10.5, 0);
+      pushMatrix();
+        glTranslate(0.9, -11.0, -0.55);
+        drawCube(1.0, 1.0, 2.5, 1.0, 1.0, 0.0);
+      popMatrix();
+    popMatrix();
+
+    // Skirt bottom
+    pushMatrix();
+      glTranslate(0, -2.625, 0);
+      drawCube(2.2, 2.625, 1.6, 1.0, 0.0, 0.0);
+    popMatrix();
+    pushMatrix();
+      glTranslate(0, -4.2, 0);
+      drawSphere(0.7, 1.0, 0.0, 0.0);
+    popMatrix();
+    // Torso
+    pushMatrix();
+      drawCube(2.625, 2.625, 1.8, 1.0, 0.0, 0.0);
+    popMatrix();
+  popMatrix();
+}
+
+// ---- Ballroom ----
+function baseroom() {
+  // Outer floor
+  pushMatrix();
+    glTranslate(0, -4.0, 0);
+    drawCube(50.0, 2.0, 50.0, 1.0, 0.0, 1.0);
+  popMatrix();
+  // Inner floor
+  pushMatrix();
+    glTranslate(0, -1.5, 0);
+    drawCube(44.0, 3.0, 44.0, 0.862, 0.541, 0.07);
+  popMatrix();
+  // 4 pillars
+  const pillars = [[23.5,23.5],[-23.5,23.5],[23.5,-23.5],[-23.5,-23.5]];
+  for (const [px,pz] of pillars) {
+    pushMatrix();
+      glTranslate(px, 7.0, pz);
+      drawCube(3.0, 20.0, 3.0, 1.0, 1.0, 0.0);
+    popMatrix();
+  }
+}
+
+// ---- Display ----
+function display() {
+  gl.clearColor(Red, Green, Blue, 1.0);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+
+  // Projection
+  if (zoom === 0)
+    mat4.frustum(projMatrix, -1, 1, -1, 1, 1.2, 100);
+  else
+    mat4.frustum(projMatrix, -1, 1, -1, 1, 1.2, 50);
+
+  // View
+  mat4.identity(mvMatrix);
+  if (zoom === 0)
+    mat4.lookAt(mvMatrix, [50*Math.cos(Look),20,50*Math.sin(Look)], [0,0,0], [0,1,0]);
+  else
+    mat4.lookAt(mvMatrix, [25*Math.cos(Look),10,25*Math.sin(Look)], [0,10,0], [0,1,0]);
+
+  baseroom();
+  ManSet();
+  WomanSet();
+}
+
+// ---- Animation ----
+let animating = false;
+let audioCtx = null;
+let audioSource = null;
+
+function colorChange(mode) {
+  if (mode === 0) {
+    // Gentle dark background during intro
+    Red = Green = Blue = 0.1;
+  }
+  if (mode === 1) {
+    // Smooth slow color cycle
+    const t = (counter - 228) * 0.005;
+    Red   = 0.15 + 0.1 * Math.sin(t);
+    Green = 0.1  + 0.1 * Math.sin(t + 2.094);
+    Blue  = 0.2  + 0.1 * Math.sin(t + 4.189);
+  }
+}
+
+function zoomChange() { zoom = zoom === 0 ? 1 : 0; }
+
+function onTimer() {
+  if (counter >= total) {
+    // Animation ended
+    counter = 0;
+    Look = 4.71;
+    zoom = 0;
+    Red = Green = Blue = 0.0;
+    animating = false;
+    display();
+    document.getElementById('frameInfo').textContent = 'Frame: 0 (done)';
+    return;
+  }
+
+  showMovie();
+  if (counter < 229) {
+    colorChange(0);
+  } else {
+    colorChange(1);
+    if (Look >= 6.28) Look = 0;
+    else Look += 0.03925;
+    if ((counter - 228) % 32 === 16 || (counter - 228) % 32 === 0)
+      zoomChange();
+  }
+  counter++;
+  display();
+  document.getElementById('frameInfo').textContent = 'Frame: ' + counter + ' / ' + total;
+  if (animating) setTimeout(onTimer, interval);
+}
+
+function startAnimation() {
+  if (animating) return;
+  counter = 0;
+  Look = 4.71;
+  zoom = 0;
+  Red = Green = Blue = 0.8;
+  colorflag = 0;
+  animating = true;
+  // Try to play audio
+  tryPlayAudio();
+  setTimeout(onTimer, interval);
+}
+
+function tryPlayAudio() {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    fetch('dance.wav').then(r => {
+      if (!r.ok) return;
+      return r.arrayBuffer();
+    }).then(buf => {
+      if (!buf) return;
+      return audioCtx.decodeAudioData(buf);
+    }).then(decoded => {
+      if (!decoded) return;
+      if (audioSource) { try { audioSource.stop(); } catch(e){} }
+      audioSource = audioCtx.createBufferSource();
+      audioSource.buffer = decoded;
+      audioSource.connect(audioCtx.destination);
+      audioSource.start(0);
+    }).catch(() => {});
+  } catch(e) {}
+}
+
+function resetAll() {
+  animating = false;
+  counter = 0;
+  Look = 4.71;
+  zoom = 0;
+  Red = Green = Blue = 0.0;
+  colorflag = 0;
+  MBadyT=[0,0,0];FBadyT=[0,0,0];MBadyR=[0,0,0];FBadyR=[0,0,0];
+  MRUHand=[0,0,0];MRDHand=[0,0,0];FRUHand=[0,0,0];FRDHand=[0,0,0];
+  MLUHand=[0,0,0];MLDHand=[0,0,0];FLUHand=[0,0,0];FLDHand=[0,0,0];
+  MRULeg=[0,0,0];MRDLeg=[0,0,0];FRULeg=[0,0,0];FRDLeg=[0,0,0];
+  MLULeg=[0,0,0];MLDLeg=[0,0,0];FLULeg=[0,0,0];FLDLeg=[0,0,0];
+  MRBLeg=0;MLBLeg=0;FRBLeg=0;FLBLeg=0;
+  if (audioSource) { try { audioSource.stop(); } catch(e){} }
+  display();
+  document.getElementById('frameInfo').textContent = 'Frame: 0';
+}
+
+// ---- Keyboard ----
+document.addEventListener('keydown', (e) => {
+  const key = e.key;
+  switch(key) {
+    case '1': active=0; break;
+    case '2': active=1; break;
+    case 'q': if(active===0) MBadyT[0]++; else FBadyT[0]++; break;
+    case 'Q': if(active===0) MBadyT[0]--; else FBadyT[0]--; break;
+    case 'a': if(active===0) MBadyT[1]++; else FBadyT[1]++; break;
+    case 'A': if(active===0) MBadyT[1]--; else FBadyT[1]--; break;
+    case 'z': if(active===0) MBadyT[2]++; else FBadyT[2]++; break;
+    case 'Z': if(active===0) MBadyT[2]--; else FBadyT[2]--; break;
+    case 'w': if(active===0) MBadyR[0]=(MBadyR[0]+5)%360; else FBadyR[0]=(FBadyR[0]+5)%360; break;
+    case 'W': if(active===0) MBadyR[0]=(MBadyR[0]-5)%360; else FBadyR[0]=(FBadyR[0]-5)%360; break;
+    case 's': if(active===0) MBadyR[1]=(MBadyR[1]+5)%360; else FBadyR[1]=(FBadyR[1]+5)%360; break;
+    case 'S': if(active===0) MBadyR[1]=(MBadyR[1]-5)%360; else FBadyR[1]=(FBadyR[1]-5)%360; break;
+    case 'x': if(active===0) MBadyR[2]=(MBadyR[2]+5)%360; else FBadyR[2]=(FBadyR[2]+5)%360; break;
+    case 'X': if(active===0) MBadyR[2]=(MBadyR[2]-5)%360; else FBadyR[2]=(FBadyR[2]-5)%360; break;
+    case '.': Look += 0.314; break;
+    case '>': Look -= 0.314; break;
+    case '=': startAnimation(); break;
+    case 'Escape': resetAll(); break;
+    default: break;
+  }
+  if (!animating) display();
+});
+
+// ---- Button handlers ----
+document.getElementById('btnPlay').addEventListener('click', startAnimation);
+document.getElementById('btnReset').addEventListener('click', resetAll);
+
+// ---- Initial draw ----
+display();
+
+</script>
+</body>
+</html>
